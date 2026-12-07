@@ -81,14 +81,14 @@ internal class ClipboardLogReader(
 
     // Starts a reader unless one exists or none can start now. Main thread only. Safe to repeat.
     fun ensureRunning() {
-        val current = run
-        if (current != null) {
-            current.deferStart()
-            return
-        }
         // Android asks for consent only while the app is the top app. Otherwise it declines without a word,
         // and the reader is blind until it is replaced.
         if ((needsLogConsent() && !isTopApp()) || !canSyncAutomatically(context)) {
+            return
+        }
+        val current = run
+        if (current != null) {
+            current.deferStart()
             return
         }
         run = Run()
@@ -192,6 +192,7 @@ internal class ClipboardLogReader(
         // log a denial for this app, which a working reader sees within moments.
         fun probe() {
             val unverified = phase as? Phase.Unverified ?: return
+            if (logcat.isClosed) return
             // A read while the app is in front succeeds and logs nothing, so wait for the next pause.
             if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
             val denied = try {

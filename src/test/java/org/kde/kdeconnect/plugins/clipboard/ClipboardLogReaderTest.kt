@@ -376,6 +376,30 @@ class ClipboardLogReaderTest {
     }
 
     @Test
+    fun pauseAfterLogcatStoppedDoesNotTakeAQueuedCopyForTheProbeAnswer() {
+        listen()
+        resume()
+        val reader = answered()
+        reader.stopped()
+        pause()
+        reader.emit(ClipboardDenied)
+        assertClipboardReadStarted()
+    }
+
+    @Test
+    fun resumeBehindTheLockScreenWhileTheEndIsQueuedIsNotHeldBack() {
+        listen()
+        resume()
+        logcat.emit(Started)
+        pause()
+        logcat.stopped()
+        lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        top = true
+        logcat.emit(Ended(null))
+        assertEquals(1, runs.size)
+    }
+
+    @Test
     fun runThatFailsIsReported() {
         listen()
         resume()
