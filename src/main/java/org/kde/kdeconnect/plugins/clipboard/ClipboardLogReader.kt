@@ -22,7 +22,6 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import androidx.core.content.getSystemService
-import androidx.core.os.HandlerCompat
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -56,10 +55,6 @@ internal class ClipboardLogReader(
     private val clipboard = context.getSystemService<ClipboardManager>()!!
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private var run: Run? = null
-    // Requests turned away by a run whose logcat had already stopped before the news reached this thread.
-    // They are made once that run stops, as if the slot had been free.
-    private var deferredStart = false
-    private var deferredUnlock = false
 
     // Set while no reader has proven it can see Android's lines since the last consent request. While set,
     // unlocking the phone does not ask again. Opening the app does.
@@ -86,14 +81,14 @@ internal class ClipboardLogReader(
 
     // Starts a reader unless one exists or none can start now. Main thread only. Safe to repeat.
     fun ensureRunning() {
+        val current = run
+        if (current != null) {
+            current.deferStart()
+            return
+        }
         // Android asks for consent only while the app is the top app. Otherwise it declines without a word,
         // and the reader is blind until it is replaced.
         if ((needsLogConsent() && !isTopApp()) || !canSyncAutomatically(context)) {
-            return
-        }
-        val current = run
-        if (current != null) {
-            deferredStart = deferredStart || current.logcatStopped
             return
         }
         run = Run()
@@ -102,15 +97,14 @@ internal class ClipboardLogReader(
     // Shows Android's consent dialog without waiting for the user to open the app: the invisible activity
     // makes the app the top app for a moment. A declined or unanswered request is not repeated here.
     private fun requestLogAccessIfNeeded() {
-        if (logAccessUnanswered || !canSyncAutomatically(context)) {
-            return
-        }
         val current = run
         if (current != null) {
-            deferredUnlock = deferredUnlock || current.logcatStopped
+            current.deferUnlock()
             return
         }
-        context.startActivity(ClipboardFloatingActivity.getLogAccessIntent(context))
+        if (!logAccessUnanswered && canSyncAutomatically(context)) {
+            context.startActivity(ClipboardFloatingActivity.getLogAccessIntent(context))
+        }
     }
 
     // logd holds a new reader back, delivering nothing, until the user answers the consent dialog.
@@ -122,28 +116,35 @@ internal class ClipboardLogReader(
         data object Verified : Phase
     }
 
-    // One logcat process. Once it is no longer the current run, its events are ignored and its timers are gone.
+    // One logcat process. Once it is no longer the current run, its events are ignored.
+    // Once its logcat has stopped, lines it read may still be on their way. Until its last event arrives
+    // after them, the run decides nothing: its timers do nothing, and requests wait for it to stop.
     private inner class Run {
         private var phase: Phase = if (needsLogConsent()) Phase.AwaitingConsent(CONSENT_MARKER_REPEATS) else Phase.Verified
         private val logcat = startLogcat(::on)
-        val logcatStopped get() = logcat.isClosed
+        private var deferredStart = false
+        private var deferredUnlock = false
+
+        fun deferStart() {
+            deferredStart = deferredStart || logcat.isClosed
+        }
+
+        fun deferUnlock() {
+            deferredUnlock = deferredUnlock || logcat.isClosed
+        }
 
         private fun on(event: LogcatProcess.Event) {
             if (run !== this) return
             when (event) {
-                LogcatProcess.Event.NotStarted -> {
-                    stop()
-                    // The worker's answer may be stale: the app can be back in front within Android's
-                    // 700 ms pause delay, which reports no pause and no resume.
-                    ensureRunning()
-                }
+                // The worker's answer may be stale: the app can be back in front within Android's
+                // 700 ms pause delay, which reports no pause and no resume.
+                LogcatProcess.Event.NotStarted -> stop(startAgain = true)
                 LogcatProcess.Event.Started -> if (needsLogConsent()) {
                     // The answer is never reported, so the request counts as unanswered until a reader proves otherwise.
                     logAccessUnanswered = true
                     writeConsentMarker()
                 }
                 LogcatProcess.Event.ConsentMarker -> if (phase is Phase.AwaitingConsent) {
-                    handler.removeCallbacksAndMessages(this)
                     phase = Phase.Unverified(PROBE_ATTEMPTS)
                     // Posted, so lines already read behind the marker are handled before the probe's answer is due.
                     schedule(0L) { probe() }
@@ -178,7 +179,6 @@ internal class ClipboardLogReader(
             val answersProbe = phase is Phase.ProbeSent
             // Any denial Android logs proves the reader sees Android's lines, not only the probe's.
             if (phase != Phase.Verified) {
-                handler.removeCallbacksAndMessages(this)
                 phase = Phase.Verified
                 logAccessUnanswered = false
             }
@@ -214,28 +214,28 @@ internal class ClipboardLogReader(
                 return
             }
             Log.w(TAG, "Clipboard log reader did not show the probe's denial; stopping it")
-            stop()
             // The app may be in front again, with or without a resume this run turned away.
-            ensureRunning()
+            stop(startAgain = true)
         }
 
-        // Safe to repeat.
-        fun stop() {
-            handler.removeCallbacksAndMessages(this)
+        // Frees the slot, then makes the requests this run held back. Safe to repeat.
+        fun stop(startAgain: Boolean = false) {
             logcat.close()
             if (run !== this) return
             run = null
-            if (deferredStart) {
-                deferredStart = false
+            // A reader that starts asks for consent itself, which makes a held-back unlock unnecessary.
+            if (startAgain || deferredStart) {
                 ensureRunning()
             }
             if (deferredUnlock) {
-                deferredUnlock = false
                 requestLogAccessIfNeeded()
             }
         }
 
-        private fun schedule(delayMs: Long, action: Runnable) = HandlerCompat.postDelayed(handler, action, this, delayMs)
+        // Each timer checks its phase when it fires, so one the phase has moved past does nothing.
+        private fun schedule(delayMs: Long, action: () -> Unit) = handler.postDelayed({
+            if (!logcat.isClosed) action()
+        }, delayMs)
     }
 
     companion object {

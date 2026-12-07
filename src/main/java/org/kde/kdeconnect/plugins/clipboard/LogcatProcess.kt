@@ -52,36 +52,38 @@ internal class LogcatProcess(
     }
 
     private fun read() {
-        val last = try {
+        var last: Event? = null
+        try {
             // The app may have left the foreground since this was queued.
             if (!canStart()) {
-                Event.NotStarted
-            } else {
-                val started = startProcess(command())
-                val adopted = synchronized(this) {
-                    if (!closed) process = started
-                    !closed
-                }
-                if (!adopted) {
-                    started.destroy()
-                    return
-                }
-                report(Event.Started)
-                started.inputStream.bufferedReader().forEachLine { line ->
-                    when {
-                        line.contains(CONSENT_MARKER_TAG) -> report(Event.ConsentMarker)
-                        line.contains(BuildConfig.APPLICATION_ID) -> report(Event.ClipboardDenied)
-                    }
-                }
-                Event.Ended(null)
+                last = Event.NotStarted
+                return
             }
+            val started = startProcess(command())
+            val adopted = synchronized(this) {
+                if (!closed) process = started
+                !closed
+            }
+            if (!adopted) {
+                started.destroy()
+                return
+            }
+            report(Event.Started)
+            started.inputStream.bufferedReader().forEachLine { line ->
+                when {
+                    line.contains(CONSENT_MARKER_TAG) -> report(Event.ConsentMarker)
+                    line.contains(BuildConfig.APPLICATION_ID) -> report(Event.ClipboardDenied)
+                }
+            }
+            last = Event.Ended(null)
         } catch (e: Exception) {
             // Closing the process also breaks a read in progress. Its owner has stopped listening by then.
-            Event.Ended(e)
+            last = Event.Ended(e)
+        } finally {
+            // Closed before the last event is posted, so the owner can tell the process is over before it arrives.
+            close()
+            last?.let(::report)
         }
-        // Closed before the last event is posted, so the owner can tell the process is over before it arrives.
-        close()
-        report(last)
     }
 
     private fun report(event: Event) {

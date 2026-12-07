@@ -340,6 +340,42 @@ class ClipboardLogReaderTest {
     }
 
     @Test
+    fun unlockWhileAQueuedDenialStillHasToClearTheRefusalAsksForLogAccess() {
+        listen()
+        resume()
+        logcat.emit(Started)
+        pause()
+        logcat.stopped()
+        unlock()
+        assertNull(startedActivity())
+
+        // Read before logcat stopped, delivered after the unlock.
+        logcat.emit(ClipboardDenied)
+        assertClipboardReadStarted()
+        logcat.emit(Ended(null))
+        assertTrue(startedActivity()!!.getBooleanExtra(ClipboardFloatingActivity.KEY_REQUEST_LOG_ACCESS, false))
+    }
+
+    @Test
+    fun probeTimeoutDueAfterLogcatStoppedLeavesTheEndToItsLastEvent() {
+        listen()
+        resume()
+        answered()
+        pause()
+        idleFor(Duration.ofSeconds(2))
+        // In front again without a reported resume, so a blind stop would start a new reader.
+        top = true
+        logcat.stopped()
+        idleFor(Duration.ofSeconds(2))
+        assertEquals(1, runs.size)
+
+        logcat.emit(Ended(null))
+        assertTrue(logs().any { it.contains("ended; will retry") })
+        assertTrue(logs().none { it.contains("probe's denial") })
+        assertEquals(1, runs.size)
+    }
+
+    @Test
     fun runThatFailsIsReported() {
         listen()
         resume()
