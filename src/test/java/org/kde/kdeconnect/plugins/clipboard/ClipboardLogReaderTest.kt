@@ -26,7 +26,6 @@ import org.kde.kdeconnect.plugins.clipboard.LogcatProcess.Event.Started
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLog
-import java.io.Closeable
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.time.Duration
@@ -34,12 +33,12 @@ import java.time.Duration
 @RunWith(AndroidJUnit4::class)
 @Config(application = Application::class, sdk = [33])
 class ClipboardLogReaderTest {
-    private class FakeLogcat(val emit: (LogcatProcess.Event) -> Unit) : Closeable {
-        var closed = false
+    // A LogcatProcess without a worker: the test reports its events, and calls stopped() where logcat would end.
+    private class FakeLogcat(val emit: (LogcatProcess.Event) -> Unit) {
+        val process = LogcatProcess(emit, canStart = { true }, runInBackground = {})
+        val closed get() = process.isClosed
 
-        override fun close() {
-            closed = true
-        }
+        fun stopped() = process.close()
     }
 
     private lateinit var application: Application
@@ -61,7 +60,7 @@ class ClipboardLogReaderTest {
     }
 
     private fun listen() {
-        ClipboardLogReader(application, lifecycle, { top }) { FakeLogcat(it).also(runs::add) }
+        ClipboardLogReader(application, lifecycle, { top }) { FakeLogcat(it).also(runs::add).process }
     }
 
     private fun resume() {
@@ -146,13 +145,18 @@ class ClipboardLogReaderTest {
     }
 
     @Test
-    fun appReopenedWhileARunWasStartingGetsAReader() {
+    fun appReopenedWhileARunWasStartingGetsAReaderAndNoMore() {
         listen()
         resume()
         pause()
+        runs.first().stopped()
         // Turned away: the first run still exists.
         resume()
         runs.first().emit(NotStarted)
+        assertEquals(2, runs.size)
+
+        logcat.stopped()
+        logcat.emit(Ended(null))
         assertEquals(2, runs.size)
     }
 
@@ -231,6 +235,20 @@ class ClipboardLogReaderTest {
     }
 
     @Test
+    fun blindReaderIsReplacedIfTheAppCameToTheFrontWithoutAResume() {
+        listen()
+        resume()
+        answered()
+        pause()
+        idleFor(Duration.ofSeconds(2))
+        // Resumed while Android still reported another app on top, then on top without a further event.
+        lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        top = true
+        idleFor(Duration.ofSeconds(2))
+        assertEquals(2, runs.size)
+    }
+
+    @Test
     fun blindReaderFoundAfterTheAppWasOpenedIsReplacedRightAway() {
         listen()
         resume()
@@ -288,10 +306,37 @@ class ClipboardLogReaderTest {
         resume()
         logcat.emit(Started)
         pause()
+        logcat.stopped()
         // Reopened after logcat ended but before the end reached the main thread.
         resume()
         logcat.emit(Ended(null))
         assertEquals(2, runs.size)
+    }
+
+    @Test
+    fun resumeWhileTheReaderWorksDoesNotReplaceItWhenItEndsLater() {
+        listen()
+        resume()
+        logcat.emit(Started)
+        pause()
+        resume()
+        logcat.stopped()
+        logcat.emit(Ended(null))
+        assertEquals(1, runs.size)
+    }
+
+    @Test
+    fun unlockAfterLogcatEndedButBeforeTheEndArrivedAsksForLogAccess() {
+        listen()
+        resume()
+        logcat.emit(Started)
+        logcat.emit(ClipboardDenied)
+        assertClipboardReadStarted()
+        pause()
+        logcat.stopped()
+        unlock()
+        logcat.emit(Ended(null))
+        assertTrue(startedActivity()!!.getBooleanExtra(ClipboardFloatingActivity.KEY_REQUEST_LOG_ACCESS, false))
     }
 
     @Test

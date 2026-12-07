@@ -37,6 +37,9 @@ internal class LogcatProcess(
     private var process: Process? = null
     private var closed = false
 
+    // True once logcat has stopped or been closed, which can be before its last event reaches the main thread.
+    val isClosed get() = synchronized(this) { closed }
+
     fun start() = runInBackground { read() }
 
     // Safe to repeat and to call from any thread. A process that is still starting is destroyed once it exists.
@@ -49,35 +52,36 @@ internal class LogcatProcess(
     }
 
     private fun read() {
-        try {
+        val last = try {
             // The app may have left the foreground since this was queued.
             if (!canStart()) {
-                report(Event.NotStarted)
-                return
-            }
-            val started = startProcess(command())
-            val adopted = synchronized(this) {
-                if (!closed) process = started
-                !closed
-            }
-            if (!adopted) {
-                started.destroy()
-                return
-            }
-            report(Event.Started)
-            started.inputStream.bufferedReader().forEachLine { line ->
-                when {
-                    line.contains(CONSENT_MARKER_TAG) -> report(Event.ConsentMarker)
-                    line.contains(BuildConfig.APPLICATION_ID) -> report(Event.ClipboardDenied)
+                Event.NotStarted
+            } else {
+                val started = startProcess(command())
+                val adopted = synchronized(this) {
+                    if (!closed) process = started
+                    !closed
                 }
+                if (!adopted) {
+                    started.destroy()
+                    return
+                }
+                report(Event.Started)
+                started.inputStream.bufferedReader().forEachLine { line ->
+                    when {
+                        line.contains(CONSENT_MARKER_TAG) -> report(Event.ConsentMarker)
+                        line.contains(BuildConfig.APPLICATION_ID) -> report(Event.ClipboardDenied)
+                    }
+                }
+                Event.Ended(null)
             }
-            report(Event.Ended(null))
         } catch (e: Exception) {
             // Closing the process also breaks a read in progress. Its owner has stopped listening by then.
-            report(Event.Ended(e))
-        } finally {
-            close()
+            Event.Ended(e)
         }
+        // Closed before the last event is posted, so the owner can tell the process is over before it arrives.
+        close()
+        report(last)
     }
 
     private fun report(event: Event) {

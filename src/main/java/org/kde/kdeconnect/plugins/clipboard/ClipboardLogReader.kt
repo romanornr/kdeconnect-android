@@ -27,7 +27,6 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
-import java.io.Closeable
 
 // Since Android 13, reading other apps' log lines needs the user's consent, asked for by Android itself.
 internal fun needsLogConsent() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
@@ -48,7 +47,7 @@ internal class ClipboardLogReader(
     context: Context,
     private val lifecycle: Lifecycle = ProcessLifecycleOwner.get().lifecycle,
     private val isTopApp: () -> Boolean = ::processIsTopApp,
-    private val startLogcat: ((LogcatProcess.Event) -> Unit) -> Closeable = { onEvent ->
+    private val startLogcat: ((LogcatProcess.Event) -> Unit) -> LogcatProcess = { onEvent ->
         LogcatProcess(onEvent, canStart = { !needsLogConsent() || isTopApp() }).apply { start() }
     },
 ) {
@@ -57,8 +56,10 @@ internal class ClipboardLogReader(
     private val clipboard = context.getSystemService<ClipboardManager>()!!
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private var run: Run? = null
-    // A start turned away because a run held the slot. That run may already be over without having said so yet.
-    private var startPending = false
+    // Requests turned away by a run whose logcat had already stopped before the news reached this thread.
+    // They are made once that run stops, as if the slot had been free.
+    private var deferredStart = false
+    private var deferredUnlock = false
 
     // Set while no reader has proven it can see Android's lines since the last consent request. While set,
     // unlocking the phone does not ask again. Opening the app does.
@@ -90,20 +91,26 @@ internal class ClipboardLogReader(
         if ((needsLogConsent() && !isTopApp()) || !canSyncAutomatically(context)) {
             return
         }
-        if (run != null) {
-            startPending = true
+        val current = run
+        if (current != null) {
+            deferredStart = deferredStart || current.logcatStopped
             return
         }
-        startPending = false
         run = Run()
     }
 
     // Shows Android's consent dialog without waiting for the user to open the app: the invisible activity
     // makes the app the top app for a moment. A declined or unanswered request is not repeated here.
     private fun requestLogAccessIfNeeded() {
-        if (run == null && !logAccessUnanswered && canSyncAutomatically(context)) {
-            context.startActivity(ClipboardFloatingActivity.getLogAccessIntent(context))
+        if (logAccessUnanswered || !canSyncAutomatically(context)) {
+            return
         }
+        val current = run
+        if (current != null) {
+            deferredUnlock = deferredUnlock || current.logcatStopped
+            return
+        }
+        context.startActivity(ClipboardFloatingActivity.getLogAccessIntent(context))
     }
 
     // logd holds a new reader back, delivering nothing, until the user answers the consent dialog.
@@ -119,6 +126,7 @@ internal class ClipboardLogReader(
     private inner class Run {
         private var phase: Phase = if (needsLogConsent()) Phase.AwaitingConsent(CONSENT_MARKER_REPEATS) else Phase.Verified
         private val logcat = startLogcat(::on)
+        val logcatStopped get() = logcat.isClosed
 
         private fun on(event: LogcatProcess.Event) {
             if (run !== this) return
@@ -207,6 +215,8 @@ internal class ClipboardLogReader(
             }
             Log.w(TAG, "Clipboard log reader did not show the probe's denial; stopping it")
             stop()
+            // The app may be in front again, with or without a resume this run turned away.
+            ensureRunning()
         }
 
         // Safe to repeat.
@@ -215,8 +225,13 @@ internal class ClipboardLogReader(
             logcat.close()
             if (run !== this) return
             run = null
-            if (startPending) {
+            if (deferredStart) {
+                deferredStart = false
                 ensureRunning()
+            }
+            if (deferredUnlock) {
+                deferredUnlock = false
+                requestLogAccessIfNeeded()
             }
         }
 
