@@ -40,6 +40,7 @@ class ClipboardListenerTest {
     private lateinit var lifecycle: LifecycleRegistry
     private val workers = ArrayDeque<Runnable>()
     private var top = false
+    private var topCheck: () -> Boolean = { top }
     private var launches = 0
     private var destroyed = 0
     private var command = emptyArray<String>()
@@ -100,7 +101,7 @@ class ClipboardListenerTest {
     }
 
     private fun listen(start: () -> Process = { reader() }) {
-        ClipboardListener(application, lifecycle, { command = it; launches++; start() }, { top })
+        ClipboardListener(application, lifecycle, { command = it; launches++; start() }, { topCheck() })
         idle()
     }
 
@@ -397,6 +398,21 @@ class ClipboardListenerTest {
         resume()
         runWorkers()
         assertEquals(2, launches)
+    }
+
+    @Test
+    fun appReopenedWhileTheReaderChecksTheForegroundGetsAReader() {
+        listen()
+        resume()
+        // The check answers from the moment the user had left. The user comes back before it returns.
+        topCheck = {
+            topCheck = { top }
+            pause()
+            resume()
+            false
+        }
+        runWorkers()
+        assertEquals(1, launches)
     }
 
     @Test

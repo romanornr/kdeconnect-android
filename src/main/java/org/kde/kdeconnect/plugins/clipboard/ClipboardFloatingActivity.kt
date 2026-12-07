@@ -28,7 +28,7 @@ import org.kde.kdeconnect_tp.R
     # Enable the READ_LOGS permission. There is no other way to do this for a regular user app.
     adb -d shell pm grant org.kde.kdeconnect_tp android.permission.READ_LOGS;
     # Allow "Drawing over other apps", also accessible from Settings on the phone.
-    # Optional, but makes the feature much more reliable.
+    # Required: without it Android blocks this activity from starting while the app is in the background.
     adb -d shell appops set org.kde.kdeconnect_tp SYSTEM_ALERT_WINDOW allow;
     # Kill the app, new permissions take effect on restart.
     adb -d shell am force-stop org.kde.kdeconnect_tp;
@@ -37,13 +37,19 @@ import org.kde.kdeconnect_tp.R
  */
 class ClipboardFloatingActivity : AppCompatActivity() {
 
+    private val finishRunnable = Runnable { finish() }
+
+    private fun requestsLogAccess() = intent.getBooleanExtra(KEY_REQUEST_LOG_ACCESS, false)
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
-            if (intent.getBooleanExtra(KEY_REQUEST_LOG_ACCESS, false)) {
+            if (requestsLogAccess()) {
                 ClipboardListener.instance(this).startLogReader()
-                // Stay the top app until logd has asked Android whether to show the consent dialog.
-                window.decorView.postDelayed({ finish() }, 1000)
+                // Android decides on the consent dialog only while the app is the top app, so stay until
+                // the dialog covers this activity. Without a dialog there is nothing to wait for.
+                window.decorView.removeCallbacks(finishRunnable)
+                window.decorView.postDelayed(finishRunnable, LOG_ACCESS_WAIT_MS)
                 return
             }
             // We are now sure that clipboard can be accessed from here.
@@ -66,6 +72,14 @@ class ClipboardFloatingActivity : AppCompatActivity() {
         window.attributes = wlp
     }
 
+    override fun onPause() {
+        super.onPause()
+        // Android's consent dialog is an activity of its own. Its answer no longer depends on this one.
+        if (requestsLogAccess()) {
+            finish()
+        }
+    }
+
     private fun shouldShowToast(): Boolean {
         return intent.getBooleanExtra(KEY_SHOW_TOAST, false)
     }
@@ -73,6 +87,8 @@ class ClipboardFloatingActivity : AppCompatActivity() {
     companion object {
         private const val KEY_SHOW_TOAST = "SHOW_TOAST"
         const val KEY_REQUEST_LOG_ACCESS = "REQUEST_LOG_ACCESS"
+        // Covers a slow logcat start after unlock. This invisible activity takes touches while it waits.
+        private const val LOG_ACCESS_WAIT_MS = 3000L
 
         fun getIntent(context: Context, showToast: Boolean): Intent {
             return Intent(context.applicationContext, ClipboardFloatingActivity::class.java).apply {

@@ -144,8 +144,11 @@ class ClipboardListener internal constructor(
 
         fun run() {
             try {
-                // The app may have left the foreground since this was queued.
+                // The app may have left the foreground since this was queued. A resume during this check
+                // found this run and did nothing, so look again once the run is gone.
                 if (needsConsent() && !isTopApp()) {
+                    stop()
+                    startLogReader()
                     return
                 }
                 val timeStamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US).format(Date())
