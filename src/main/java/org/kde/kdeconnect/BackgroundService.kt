@@ -33,7 +33,7 @@ import org.kde.kdeconnect.backends.bluetooth.BluetoothLinkProvider
 import org.kde.kdeconnect.backends.lan.LanLinkProvider
 import org.kde.kdeconnect.helpers.NotificationHelper
 import org.kde.kdeconnect.plugins.clipboard.ClipboardFloatingActivity
-import org.kde.kdeconnect.plugins.clipboard.ClipboardPlugin
+import org.kde.kdeconnect.plugins.clipboard.ClipboardLogReader
 import org.kde.kdeconnect.plugins.runcommand.RunCommandActivity
 import org.kde.kdeconnect.plugins.runcommand.RunCommandPlugin
 import org.kde.kdeconnect.plugins.share.SendFileActivity
@@ -194,7 +194,7 @@ class BackgroundService : Service() {
             notification.setContentText(getString(R.string.foreground_notification_devices, connectedDevices.joinToString(", ")))
 
             // Adding an action button to send clipboard manually in Android 10 and later.
-            if (!ClipboardPlugin.canSyncAutomatically(this)) {
+            if (!ClipboardLogReader.canSyncAutomatically(this)) {
                 val sendClipboard = ClipboardFloatingActivity.getIntent(this, true)
                 sendClipboard.action = "org.kde.kdeconnect.FOREGROUND_NOTIFICATION_SEND_CLIPBOARD"
                 val sendPendingClipboard = PendingIntent.getActivity(this, 0, sendClipboard, UPDATE_IMMUTABLE_FLAGS)

@@ -33,21 +33,23 @@ import org.kde.kdeconnect_tp.R
     # Kill the app, new permissions take effect on restart.
     adb -d shell am force-stop org.kde.kdeconnect_tp;
 
-    Currently this activity is being triggered from a button in Foreground Notification or quick settings tile.
+    It is started from the foreground notification, the quick settings tile and ClipboardLogReader.
+    ClipboardLogReader also starts it to become the top app for a moment, which Android requires before
+    it asks the user for log access.
  */
 class ClipboardFloatingActivity : AppCompatActivity() {
 
     private val finishRunnable = Runnable { finish() }
 
-    private fun requestsLogAccess() = intent.getBooleanExtra(KEY_REQUEST_LOG_ACCESS, false)
+    private val requestsLogAccess get() = intent.getBooleanExtra(KEY_REQUEST_LOG_ACCESS, false)
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
-            if (requestsLogAccess()) {
-                ClipboardListener.instance(this).startLogReader()
-                // Android decides on the consent dialog only while the app is the top app, so stay until
-                // the dialog covers this activity. Without a dialog there is nothing to wait for.
+            if (requestsLogAccess) {
+                ClipboardListener.instance(this).logReader?.ensureRunning()
+                // Android decides on the consent dialog only while the app is the top app, so stay until the
+                // dialog covers this activity. Without a dialog there is nothing to wait for.
                 window.decorView.removeCallbacks(finishRunnable)
                 window.decorView.postDelayed(finishRunnable, LOG_ACCESS_WAIT_MS)
                 return
@@ -75,9 +77,14 @@ class ClipboardFloatingActivity : AppCompatActivity() {
     override fun onPause() {
         super.onPause()
         // Android's consent dialog is an activity of its own. Its answer no longer depends on this one.
-        if (requestsLogAccess()) {
+        if (requestsLogAccess) {
             finish()
         }
+    }
+
+    override fun onDestroy() {
+        window.decorView.removeCallbacks(finishRunnable)
+        super.onDestroy()
     }
 
     private fun shouldShowToast(): Boolean {
@@ -86,19 +93,22 @@ class ClipboardFloatingActivity : AppCompatActivity() {
 
     companion object {
         private const val KEY_SHOW_TOAST = "SHOW_TOAST"
-        const val KEY_REQUEST_LOG_ACCESS = "REQUEST_LOG_ACCESS"
+        internal const val KEY_REQUEST_LOG_ACCESS = "REQUEST_LOG_ACCESS"
         // Covers a slow logcat start after unlock. This invisible activity takes touches while it waits.
         private const val LOG_ACCESS_WAIT_MS = 3000L
 
         fun getIntent(context: Context, showToast: Boolean): Intent {
-            return Intent(context.applicationContext, ClipboardFloatingActivity::class.java).apply {
-                putExtra(KEY_SHOW_TOAST, showToast)
-                flags = Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK
-            }
+            return baseIntent(context).putExtra(KEY_SHOW_TOAST, showToast)
         }
 
         fun getLogAccessIntent(context: Context): Intent {
-            return getIntent(context, false).putExtra(KEY_REQUEST_LOG_ACCESS, true)
+            return baseIntent(context).putExtra(KEY_REQUEST_LOG_ACCESS, true)
+        }
+
+        private fun baseIntent(context: Context): Intent {
+            return Intent(context.applicationContext, ClipboardFloatingActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK
+            }
         }
     }
 }
