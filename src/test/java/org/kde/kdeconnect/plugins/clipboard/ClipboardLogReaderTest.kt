@@ -137,6 +137,15 @@ class ClipboardLogReaderTest {
     }
 
     @Test
+    fun runThatCouldNotStartIsReplacedAtOnceIfTheAppIsBackInFront() {
+        listen()
+        resume()
+        // Left and came back within Android's pause delay, which reports neither.
+        logcat.emit(NotStarted)
+        assertEquals(2, runs.size)
+    }
+
+    @Test
     fun appReopenedWhileARunWasStartingGetsAReader() {
         listen()
         resume()
@@ -163,6 +172,18 @@ class ClipboardLogReaderTest {
         val reader = answered()
         idleFor(Duration.ofSeconds(5))
         assertFalse(reader.closed)
+    }
+
+    @Test
+    fun copyReadBehindTheMarkerIsNotTakenForTheProbeAnswer() {
+        listen()
+        resume()
+        logcat.emit(Started)
+        pause()
+        // Both lines were read before the main thread handled either.
+        logcat.emit(ConsentMarker)
+        logcat.emit(ClipboardDenied)
+        assertClipboardReadStarted()
     }
 
     @Test
@@ -236,12 +257,15 @@ class ClipboardLogReaderTest {
     }
 
     @Test
-    fun readerThatNeverDeliversAnythingIsStopped() {
+    fun readerThatNeverDeliversAnythingIsStoppedAfter45Markers() {
         listen()
         resume()
         logcat.emit(Started)
         pause()
-        idleFor(Duration.ofMinutes(8))
+        idleFor(Duration.ofSeconds(449))
+        assertFalse(logcat.closed)
+        assertEquals(45, ShadowLog.getLogsForTag("ClipboardLogReader").size)
+        idleFor(Duration.ofSeconds(1))
         assertTrue(logcat.closed)
     }
 
@@ -255,6 +279,18 @@ class ClipboardLogReaderTest {
 
         pause()
         resume()
+        assertEquals(2, runs.size)
+    }
+
+    @Test
+    fun runThatEndsWhileTheAppIsReopenedIsReplacedAtOnce() {
+        listen()
+        resume()
+        logcat.emit(Started)
+        pause()
+        // Reopened after logcat ended but before the end reached the main thread.
+        resume()
+        logcat.emit(Ended(null))
         assertEquals(2, runs.size)
     }
 

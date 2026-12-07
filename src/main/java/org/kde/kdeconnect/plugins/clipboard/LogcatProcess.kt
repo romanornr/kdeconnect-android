@@ -49,12 +49,12 @@ internal class LogcatProcess(
     }
 
     private fun read() {
-        // The app may have left the foreground since this was queued.
-        if (!canStart()) {
-            report(Event.NotStarted)
-            return
-        }
         try {
+            // The app may have left the foreground since this was queued.
+            if (!canStart()) {
+                report(Event.NotStarted)
+                return
+            }
             val started = startProcess(command())
             val adopted = synchronized(this) {
                 if (!closed) process = started

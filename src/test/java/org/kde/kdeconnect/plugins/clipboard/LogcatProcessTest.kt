@@ -35,8 +35,8 @@ class LogcatProcessTest {
     }
 
     // Runs the worker on the calling thread, then delivers what it reported.
-    private fun run(canStart: Boolean = true, startProcess: (List<String>) -> Process) {
-        logcat = LogcatProcess(events::add, { canStart }, { command = it; startProcess(it) }, { it.run() })
+    private fun run(canStart: () -> Boolean = { true }, startProcess: (List<String>) -> Process) {
+        logcat = LogcatProcess(events::add, canStart, { command = it; startProcess(it) }, { it.run() })
         logcat.start()
         shadowOf(Looper.getMainLooper()).idle()
     }
@@ -65,8 +65,14 @@ class LogcatProcessTest {
 
     @Test
     fun queuedStartChecksTheForegroundAgain() {
-        run(canStart = false) { throw AssertionError("logcat must not start") }
+        run(canStart = { false }) { throw AssertionError("logcat must not start") }
         assertEquals(listOf(NotStarted), events)
+    }
+
+    @Test
+    fun failedForegroundCheckIsReported() {
+        run(canStart = { throw IllegalStateException("system server died") }) { throw AssertionError("logcat must not start") }
+        assertTrue((events.single() as Ended).failure is IllegalStateException)
     }
 
     @Test

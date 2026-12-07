@@ -1,4 +1,5 @@
 /*
+ * SPDX-FileCopyrightText: 2014 Albert Vaca Cintora <albertvaka@gmail.com>
  * SPDX-FileCopyrightText: 2021 Ilmaz Gumerov <ilmaz1309@gmail.com>
  * SPDX-FileCopyrightText: 2026 romanornr
  *
@@ -37,8 +38,9 @@ internal fun needsLogConsent() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TI
  * opens [ClipboardFloatingActivity], which may read the clipboard.
  *
  * Since Android 13 the user must consent to the reader, which Android asks only while the app is the top app.
- * The answer is never reported. A declined reader keeps running but sees only the app's own lines. So each run
- * waits for a marker line the app writes itself, then proves with a probe that it can see Android's lines.
+ * The answer is never reported. A declined reader keeps running but sees only the app's own lines. So a run
+ * counts as working only once it shows a line from Android: a real denial, or the one its probe causes after
+ * a marker line the app writes itself has arrived.
  *
  * Main thread only. Logcat itself runs in [LogcatProcess].
  */
@@ -55,6 +57,8 @@ internal class ClipboardLogReader(
     private val clipboard = context.getSystemService<ClipboardManager>()!!
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private var run: Run? = null
+    // A start turned away because a run held the slot. That run may already be over without having said so yet.
+    private var startPending = false
 
     // Set while no reader has proven it can see Android's lines since the last consent request. While set,
     // unlocking the phone does not ask again. Opening the app does.
@@ -79,13 +83,18 @@ internal class ClipboardLogReader(
         ensureRunning()
     }
 
-    // Starts a reader unless one exists or none can start now. Safe to call at any time.
+    // Starts a reader unless one exists or none can start now. Main thread only. Safe to repeat.
     fun ensureRunning() {
         // Android asks for consent only while the app is the top app. Otherwise it declines without a word,
         // and the reader is blind until it is replaced.
-        if (run != null || (needsLogConsent() && !isTopApp()) || !canSyncAutomatically(context)) {
+        if ((needsLogConsent() && !isTopApp()) || !canSyncAutomatically(context)) {
             return
         }
+        if (run != null) {
+            startPending = true
+            return
+        }
+        startPending = false
         run = Run()
     }
 
@@ -116,7 +125,8 @@ internal class ClipboardLogReader(
             when (event) {
                 LogcatProcess.Event.NotStarted -> {
                     stop()
-                    // A resume while this run was starting found it and did nothing.
+                    // The worker's answer may be stale: the app can be back in front within Android's
+                    // 700 ms pause delay, which reports no pause and no resume.
                     ensureRunning()
                 }
                 LogcatProcess.Event.Started -> if (needsLogConsent()) {
@@ -127,7 +137,8 @@ internal class ClipboardLogReader(
                 LogcatProcess.Event.ConsentMarker -> if (phase is Phase.AwaitingConsent) {
                     handler.removeCallbacksAndMessages(this)
                     phase = Phase.Unverified(PROBE_ATTEMPTS)
-                    probe()
+                    // Posted, so lines already read behind the marker are handled before the probe's answer is due.
+                    schedule(0L) { probe() }
                 }
                 LogcatProcess.Event.ClipboardDenied -> onClipboardDenied()
                 is LogcatProcess.Event.Ended -> {
@@ -191,20 +202,22 @@ internal class ClipboardLogReader(
             // Stopping a working reader costs the user another consent dialog, so one late line is not enough.
             if (sent.probesLeft > 1) {
                 phase = Phase.Unverified(sent.probesLeft - 1)
-                probe()
+                schedule(0L) { probe() }
                 return
             }
             Log.w(TAG, "Clipboard log reader did not show the probe's denial; stopping it")
             stop()
-            // The app may have been opened since the probe. That resume found this run and did nothing.
-            ensureRunning()
         }
 
         // Safe to repeat.
         fun stop() {
-            if (run === this) run = null
             handler.removeCallbacksAndMessages(this)
             logcat.close()
+            if (run !== this) return
+            run = null
+            if (startPending) {
+                ensureRunning()
+            }
         }
 
         private fun schedule(delayMs: Long, action: Runnable) = HandlerCompat.postDelayed(handler, action, this, delayMs)
