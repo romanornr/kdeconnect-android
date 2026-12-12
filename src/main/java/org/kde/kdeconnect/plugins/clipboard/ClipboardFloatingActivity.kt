@@ -43,13 +43,16 @@ class ClipboardFloatingActivity : AppCompatActivity() {
 
     private val requestsLogAccess get() = intent.getBooleanExtra(KEY_REQUEST_LOG_ACCESS, false)
 
+    // A zero-alpha window may never get input focus, so the consent launch waits for top-resumed instead.
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        if (isTopResumedActivity && requestsLogAccess) ClipboardListener.instance(this).logReader?.ensureRunning()
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
-            if (requestsLogAccess) {
-                ClipboardListener.instance(this).logReader?.ensureRunning()
-                return
-            }
+            if (requestsLogAccess) return
             // We are now sure that clipboard can be accessed from here.
             ClipboardListener.instance(this).onClipboardChanged()
             if (shouldShowToast()) {
