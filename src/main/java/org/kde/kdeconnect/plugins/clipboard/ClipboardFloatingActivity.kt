@@ -34,8 +34,7 @@ import org.kde.kdeconnect_tp.R
     adb -d shell am force-stop org.kde.kdeconnect_tp;
 
     It is started from the foreground notification, the quick settings tile and ClipboardLogReader.
-    ClipboardLogReader also starts it to become the top app for a moment, which Android requires before
-    it asks the user for log access.
+    ClipboardLogReader also starts it on unlock so Android can ask the top app for log access.
  */
 class ClipboardFloatingActivity : AppCompatActivity() {
 
@@ -81,10 +80,8 @@ class ClipboardFloatingActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
-        // Android's consent dialog is an activity of its own. Its answer no longer depends on this one.
-        if (requestsLogAccess) {
-            finish()
-        }
+        // Android's consent dialog can stay open after this activity finishes.
+        if (requestsLogAccess) finish()
     }
 
     override fun onDestroy() {
@@ -102,16 +99,12 @@ class ClipboardFloatingActivity : AppCompatActivity() {
         // Stay on top for a slow logcat start after unlock, but finish even if no dialog appears.
         private const val LOG_ACCESS_WAIT_MS = 3000L
 
+        fun getLogAccessIntent(context: Context): Intent =
+            getIntent(context, false).putExtra(KEY_REQUEST_LOG_ACCESS, true)
+
         fun getIntent(context: Context, showToast: Boolean): Intent {
-            return baseIntent(context).putExtra(KEY_SHOW_TOAST, showToast)
-        }
-
-        fun getLogAccessIntent(context: Context): Intent {
-            return baseIntent(context).putExtra(KEY_REQUEST_LOG_ACCESS, true)
-        }
-
-        private fun baseIntent(context: Context): Intent {
             return Intent(context.applicationContext, ClipboardFloatingActivity::class.java).apply {
+                putExtra(KEY_SHOW_TOAST, showToast)
                 flags = Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK
             }
         }
