@@ -48,6 +48,7 @@ class ClipboardLogReaderTest {
     }
     private lateinit var lifecycle: LifecycleRegistry
     private var top = false
+    private var clipboardEnabled = true
     private val runs = mutableListOf<FakeLogcat>()
     private val logcat get() = runs.last()
 
@@ -60,7 +61,7 @@ class ClipboardLogReaderTest {
     }
 
     private fun listen() {
-        ClipboardLogReader(application, lifecycle, { top }) { FakeLogcat(it).also(runs::add).process }
+        ClipboardLogReader(application, lifecycle, { top }, { clipboardEnabled }) { FakeLogcat(it).also(runs::add).process }
     }
 
     private fun resume() {
@@ -494,6 +495,23 @@ class ClipboardLogReaderTest {
         val started = startedActivity()
         assertEquals(ClipboardFloatingActivity::class.java.name, started?.component?.className)
         assertTrue(started!!.getBooleanExtra(ClipboardFloatingActivity.KEY_REQUEST_LOG_ACCESS, false))
+    }
+
+    @Test
+    fun disablingClipboardEverywherePreventsStartsAndUnlockPromptsUntilReenabled() {
+        listen()
+        clipboardEnabled = false
+        resume()
+        assertEquals(0, runs.size)
+        pause()
+        unlock()
+        assertNull(startedActivity())
+
+        clipboardEnabled = true
+        unlock()
+        assertTrue(startedActivity()!!.getBooleanExtra(ClipboardFloatingActivity.KEY_REQUEST_LOG_ACCESS, false))
+        resume()
+        assertEquals(1, runs.size)
     }
 
     @Test

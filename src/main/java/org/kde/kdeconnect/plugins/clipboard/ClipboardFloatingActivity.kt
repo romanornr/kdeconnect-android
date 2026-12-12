@@ -48,10 +48,6 @@ class ClipboardFloatingActivity : AppCompatActivity() {
         if (hasFocus) {
             if (requestsLogAccess) {
                 ClipboardListener.instance(this).logReader?.ensureRunning()
-                // Android decides on the consent dialog only while the app is the top app, so stay until the
-                // dialog covers this activity. Without a dialog there is nothing to wait for.
-                window.decorView.removeCallbacks(finishRunnable)
-                window.decorView.postDelayed(finishRunnable, LOG_ACCESS_WAIT_MS)
                 return
             }
             // We are now sure that clipboard can be accessed from here.
@@ -71,6 +67,12 @@ class ClipboardFloatingActivity : AppCompatActivity() {
         wlp.flags = WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
 
+        if (requestsLogAccess) {
+            wlp.flags = wlp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            // Android 12 and later check the window's alpha before passing taps to the app below.
+            wlp.alpha = 0f
+            window.decorView.postDelayed(finishRunnable, LOG_ACCESS_WAIT_MS)
+        }
         window.attributes = wlp
     }
 
@@ -94,7 +96,7 @@ class ClipboardFloatingActivity : AppCompatActivity() {
     companion object {
         private const val KEY_SHOW_TOAST = "SHOW_TOAST"
         internal const val KEY_REQUEST_LOG_ACCESS = "REQUEST_LOG_ACCESS"
-        // Covers a slow logcat start after unlock. This invisible activity takes touches while it waits.
+        // Stay on top for a slow logcat start after unlock, but finish even if no dialog appears.
         private const val LOG_ACCESS_WAIT_MS = 3000L
 
         fun getIntent(context: Context, showToast: Boolean): Intent {

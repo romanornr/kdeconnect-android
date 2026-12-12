@@ -26,6 +26,8 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import org.kde.kdeconnect.KdeConnect
+import org.kde.kdeconnect.plugins.Plugin
 
 // Since Android 13, reading other apps' log lines needs the user's consent, asked for by Android itself.
 internal fun needsLogConsent() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
@@ -46,6 +48,7 @@ internal class ClipboardLogReader(
     context: Context,
     private val lifecycle: Lifecycle = ProcessLifecycleOwner.get().lifecycle,
     private val isTopApp: () -> Boolean = ::processIsTopApp,
+    private val isClipboardEnabled: () -> Boolean = ::clipboardEnabledOnPairedDevice,
     private val startLogcat: ((LogcatProcess.Event) -> Unit) -> LogcatProcess = { onEvent ->
         LogcatProcess(onEvent, canStart = { !needsLogConsent() || isTopApp() }).apply { start() }
     },
@@ -84,7 +87,7 @@ internal class ClipboardLogReader(
         // and the reader is blind until it is replaced.
         // Foreground importance alone also covers a process bound by the top app, so the app must be resumed too.
         if (needsLogConsent() && (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) || !isTopApp())) return
-        if (!canSyncAutomatically(context)) return
+        if (!canSyncAutomatically(context) || !isClipboardEnabled()) return
         run?.let { return it.deferStart() }
         run = Run()
     }
@@ -92,7 +95,7 @@ internal class ClipboardLogReader(
     // The invisible activity briefly brings the app to the foreground so Android can ask for consent.
     private fun requestLogAccessIfNeeded() {
         run?.let { return it.deferUnlock() }
-        if (!suppressUnlockPrompt && canSyncAutomatically(context)) {
+        if (!suppressUnlockPrompt && canSyncAutomatically(context) && isClipboardEnabled()) {
             context.startActivity(ClipboardFloatingActivity.getLogAccessIntent(context))
         }
     }
@@ -246,6 +249,12 @@ internal class ClipboardLogReader(
                 return true
             }
             return ContextCompat.checkSelfPermission(context, Manifest.permission.READ_LOGS) == PackageManager.PERMISSION_GRANTED
+        }
+
+        // A disconnected device loses its clipboard observer but keeps its plugin setting.
+        private fun clipboardEnabledOnPairedDevice(): Boolean {
+            val key = Plugin.getPluginKey(ClipboardPlugin::class.java)
+            return KdeConnect.getInstance().devices.values.any { it.isPaired && it.isPluginEnabled(key) }
         }
 
         // A resumed activity behind the lock screen counts as TOP_SLEEPING, not FOREGROUND, and

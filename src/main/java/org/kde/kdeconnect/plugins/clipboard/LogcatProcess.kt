@@ -73,7 +73,7 @@ internal class LogcatProcess(
                 when {
                     line.contains(CONSENT_MARKER_TAG) -> report(Event.ConsentMarker)
                     // The comma excludes packages with a suffix such as .debug.
-                    line.contains("${BuildConfig.APPLICATION_ID},") -> report(Event.ClipboardDenied)
+                    line.contains("Denying clipboard access to ${BuildConfig.APPLICATION_ID},") -> report(Event.ClipboardDenied)
                 }
             }
             last = Event.Ended(null)

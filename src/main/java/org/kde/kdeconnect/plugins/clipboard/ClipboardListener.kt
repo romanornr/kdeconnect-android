@@ -54,6 +54,7 @@ class ClipboardListener {
 
     fun registerObserver(observer: ClipboardObserver) {
         observers.add(observer)
+        Handler(Looper.getMainLooper()).post { logReader?.ensureRunning() }
     }
 
     fun removeObserver(observer: ClipboardObserver) {
