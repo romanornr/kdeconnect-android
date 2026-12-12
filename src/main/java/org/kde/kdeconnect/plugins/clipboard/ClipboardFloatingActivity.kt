@@ -28,18 +28,30 @@ import org.kde.kdeconnect_tp.R
     # Enable the READ_LOGS permission. There is no other way to do this for a regular user app.
     adb -d shell pm grant org.kde.kdeconnect_tp android.permission.READ_LOGS;
     # Allow "Drawing over other apps", also accessible from Settings on the phone.
-    # Optional, but makes the feature much more reliable.
+    # Required: without it Android blocks this activity from starting while the app is in the background.
     adb -d shell appops set org.kde.kdeconnect_tp SYSTEM_ALERT_WINDOW allow;
     # Kill the app, new permissions take effect on restart.
     adb -d shell am force-stop org.kde.kdeconnect_tp;
 
-    Currently this activity is being triggered from a button in Foreground Notification or quick settings tile.
+    It is started from the foreground notification, the quick settings tile and ClipboardLogReader.
+    ClipboardLogReader also starts it on unlock so Android can ask the top app for log access.
  */
 class ClipboardFloatingActivity : AppCompatActivity() {
+
+    private val finishRunnable = Runnable { finish() }
+
+    private val requestsLogAccess get() = intent.getBooleanExtra(KEY_REQUEST_LOG_ACCESS, false)
+
+    // A zero-alpha window may never get input focus, so the consent launch waits for top-resumed instead.
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        if (isTopResumedActivity && requestsLogAccess) ClipboardListener.instance(this).logReader?.ensureRunning()
+    }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
+            if (requestsLogAccess) return
             // We are now sure that clipboard can be accessed from here.
             ClipboardListener.instance(this).onClipboardChanged()
             if (shouldShowToast()) {
@@ -57,7 +69,24 @@ class ClipboardFloatingActivity : AppCompatActivity() {
         wlp.flags = WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
 
+        if (requestsLogAccess) {
+            wlp.flags = wlp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            // Android 12 and later check the window's alpha before passing taps to the app below.
+            wlp.alpha = 0f
+            window.decorView.postDelayed(finishRunnable, LOG_ACCESS_WAIT_MS)
+        }
         window.attributes = wlp
+    }
+
+    override fun onPause() {
+        super.onPause()
+        // Android's consent dialog can stay open after this activity finishes.
+        if (requestsLogAccess) finish()
+    }
+
+    override fun onDestroy() {
+        window.decorView.removeCallbacks(finishRunnable)
+        super.onDestroy()
     }
 
     private fun shouldShowToast(): Boolean {
@@ -66,6 +95,12 @@ class ClipboardFloatingActivity : AppCompatActivity() {
 
     companion object {
         private const val KEY_SHOW_TOAST = "SHOW_TOAST"
+        internal const val KEY_REQUEST_LOG_ACCESS = "REQUEST_LOG_ACCESS"
+        // Stay on top for a slow logcat start after unlock, but finish even if no dialog appears.
+        private const val LOG_ACCESS_WAIT_MS = 3000L
+
+        fun getLogAccessIntent(context: Context): Intent =
+            getIntent(context, false).putExtra(KEY_REQUEST_LOG_ACCESS, true)
 
         fun getIntent(context: Context, showToast: Boolean): Intent {
             return Intent(context.applicationContext, ClipboardFloatingActivity::class.java).apply {
