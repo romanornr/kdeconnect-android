@@ -21,12 +21,10 @@ You can install this app from the [Play Store](https://play.google.com/store/app
 
 ### Automatic clipboard sync on Android 10+
 
-Automatic background clipboard access requires the [log-reading workaround](https://userbase.kde.org/KDEConnect#Auto-sync_on_Android_10+).
-On Android 13 and later, granting `READ_LOGS` alone is not enough: Android also requires consent for system-log access while the app is in the foreground.
-Open KDE Connect and approve Android's log-access prompt if shown. The clipboard log reader stays running when you leave the app.
-If the reader stops, reopening KDE Connect lets it start again without force-stopping the app.
-After the app restarts in the background, the log-access prompt appears on its own the next time you unlock the phone.
-If that request is declined or goes unanswered, KDE Connect does not ask again on unlock. Open KDE Connect to be asked again.
+On an unrooted phone, automatic background sync uses the [log-reading workaround](https://userbase.kde.org/KDEConnect#Auto-sync_on_Android_10+).
+On Android 13 and later, Android may also ask for access to system logs.
+If a reader needs to restart, KDE Connect can request access when you unlock the phone.
+After an unanswered or declined request, open KDE Connect to try again.
 
 ## Contributing
 

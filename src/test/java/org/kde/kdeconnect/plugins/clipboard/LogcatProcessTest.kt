@@ -43,9 +43,11 @@ class LogcatProcessTest {
 
     @Test
     fun linesBecomeEventsAndTheProcessIsDestroyedAtTheEnd() {
-        val output = "I ClipboardLogReader: Clipboard log reader waiting for log access\n" +
+        val reason = "application is not in focus nor is it a system service for user 0"
+        val output = "E ClipboardService: Denying clipboard access to ${BuildConfig.APPLICATION_ID}.debug, $reason\n" +
+            "I ClipboardLogReader: Clipboard log reader waiting for log access\n" +
             "E ClipboardService: something else\n" +
-            "E ClipboardService: Denying clipboard access to ${BuildConfig.APPLICATION_ID}\n"
+            "E ClipboardService: Denying clipboard access to ${BuildConfig.APPLICATION_ID}, $reason\n"
         run { process(output.byteInputStream()) }
         assertEquals(listOf(Started, ConsentMarker, ClipboardDenied, Ended(null)), events)
         assertEquals(1, destroyed)

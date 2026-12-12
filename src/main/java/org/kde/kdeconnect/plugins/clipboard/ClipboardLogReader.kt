@@ -56,11 +56,10 @@ internal class ClipboardLogReader(
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private var run: Run? = null
 
-    // Set while no reader has proven it can see Android's lines since the last consent request. While set,
-    // unlocking the phone does not ask again. Opening the app does.
-    private var logAccessUnanswered: Boolean
-        get() = prefs.getBoolean(KEY_LOG_ACCESS_UNANSWERED, false)
-        set(value) = prefs.edit { putBoolean(KEY_LOG_ACCESS_UNANSWERED, value) }
+    // Android never reports the answer, so only a verified reader re-enables unlock prompts.
+    private var suppressUnlockPrompt: Boolean
+        get() = prefs.getBoolean(KEY_SUPPRESS_UNLOCK_PROMPT, false)
+        set(value) = prefs.edit { putBoolean(KEY_SUPPRESS_UNLOCK_PROMPT, value) }
 
     init {
         lifecycle.addObserver(object : DefaultLifecycleObserver {
@@ -83,26 +82,17 @@ internal class ClipboardLogReader(
     fun ensureRunning() {
         // Android asks for consent only while the app is the top app. Otherwise it declines without a word,
         // and the reader is blind until it is replaced.
-        if ((needsLogConsent() && !isTopApp()) || !canSyncAutomatically(context)) {
-            return
-        }
-        val current = run
-        if (current != null) {
-            current.deferStart()
-            return
-        }
+        // Foreground importance alone also covers a process bound by the top app, so the app must be resumed too.
+        if (needsLogConsent() && (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) || !isTopApp())) return
+        if (!canSyncAutomatically(context)) return
+        run?.let { return it.deferStart() }
         run = Run()
     }
 
-    // Shows Android's consent dialog without waiting for the user to open the app: the invisible activity
-    // makes the app the top app for a moment. A declined or unanswered request is not repeated here.
+    // The invisible activity briefly brings the app to the foreground so Android can ask for consent.
     private fun requestLogAccessIfNeeded() {
-        val current = run
-        if (current != null) {
-            current.deferUnlock()
-            return
-        }
-        if (!logAccessUnanswered && canSyncAutomatically(context)) {
+        run?.let { return it.deferUnlock() }
+        if (!suppressUnlockPrompt && canSyncAutomatically(context)) {
             context.startActivity(ClipboardFloatingActivity.getLogAccessIntent(context))
         }
     }
@@ -126,11 +116,11 @@ internal class ClipboardLogReader(
         private var deferredUnlock = false
 
         fun deferStart() {
-            deferredStart = deferredStart || logcat.isClosed
+            if (logcat.isClosed) deferredStart = true
         }
 
         fun deferUnlock() {
-            deferredUnlock = deferredUnlock || logcat.isClosed
+            if (logcat.isClosed) deferredUnlock = true
         }
 
         private fun on(event: LogcatProcess.Event) {
@@ -140,9 +130,8 @@ internal class ClipboardLogReader(
                 // 700 ms pause delay, which reports no pause and no resume.
                 LogcatProcess.Event.NotStarted -> stop(startAgain = true)
                 LogcatProcess.Event.Started -> if (needsLogConsent()) {
-                    // The answer is never reported, so the request counts as unanswered until a reader proves otherwise.
-                    logAccessUnanswered = true
-                    writeConsentMarker()
+                    suppressUnlockPrompt = true
+                    if (!logcat.isClosed) writeConsentMarker()
                 }
                 LogcatProcess.Event.ConsentMarker -> if (phase is Phase.AwaitingConsent) {
                     phase = Phase.Unverified(PROBE_ATTEMPTS)
@@ -180,7 +169,7 @@ internal class ClipboardLogReader(
             // Any denial Android logs proves the reader sees Android's lines, not only the probe's.
             if (phase != Phase.Verified) {
                 phase = Phase.Verified
-                logAccessUnanswered = false
+                suppressUnlockPrompt = false
             }
             // A real change during a probe logs a second denial, and each launch reads the latest clip.
             if (!answersProbe) {
@@ -249,7 +238,7 @@ internal class ClipboardLogReader(
         private const val CONSENT_MARKER_REPEATS = 45
         // Shared with PairingFragment, which records there which permissions it has asked for.
         private const val PREFS_NAME = "permission_prefs"
-        private const val KEY_LOG_ACCESS_UNANSWERED = "clipboard_log_access_unanswered"
+        private const val KEY_SUPPRESS_UNLOCK_PROMPT = "clipboard_log_access_unanswered"
 
         // Whether clipboard changes reach the app without the user sending them.
         fun canSyncAutomatically(context: Context): Boolean {

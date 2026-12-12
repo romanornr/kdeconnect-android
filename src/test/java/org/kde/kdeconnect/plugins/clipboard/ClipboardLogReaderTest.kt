@@ -107,6 +107,16 @@ class ClipboardLogReaderTest {
     }
 
     @Test
+    fun foregroundImportanceAloneDoesNotStartAReaderBeforeResume() {
+        top = true
+        listen()
+        assertEquals(0, runs.size)
+
+        resume()
+        assertEquals(1, runs.size)
+    }
+
+    @Test
     fun resumedBehindTheLockScreenDoesNotStart() {
         listen()
         lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
@@ -363,8 +373,8 @@ class ClipboardLogReaderTest {
         answered()
         pause()
         idleFor(Duration.ofSeconds(2))
-        // In front again without a reported resume, so a blind stop would start a new reader.
-        top = true
+        // A blind stop would now start a new reader.
+        resume()
         logcat.stopped()
         idleFor(Duration.ofSeconds(2))
         assertEquals(1, runs.size)
@@ -449,7 +459,16 @@ class ClipboardLogReaderTest {
     }
 
     @Test
-    fun unansweredRequestStopsTheUnlockPromptUntilAReaderIsVerified() {
+    fun runWhoseLogcatStoppedBeforeItsStartArrivedWritesNoMarker() {
+        listen()
+        resume()
+        logcat.stopped()
+        logcat.emit(Started)
+        assertEquals(0, ShadowLog.getLogsForTag("ClipboardLogReader").size)
+    }
+
+    @Test
+    fun readerStartSuppressesUnlockPromptsUntilVerification() {
         listen()
         resume()
         answered()

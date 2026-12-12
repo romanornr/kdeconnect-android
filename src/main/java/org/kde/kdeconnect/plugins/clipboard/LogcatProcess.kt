@@ -72,7 +72,8 @@ internal class LogcatProcess(
             started.inputStream.bufferedReader().forEachLine { line ->
                 when {
                     line.contains(CONSENT_MARKER_TAG) -> report(Event.ConsentMarker)
-                    line.contains(BuildConfig.APPLICATION_ID) -> report(Event.ClipboardDenied)
+                    // The comma excludes packages with a suffix such as .debug.
+                    line.contains("${BuildConfig.APPLICATION_ID},") -> report(Event.ClipboardDenied)
                 }
             }
             last = Event.Ended(null)
